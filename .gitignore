@@ -1,0 +1,29 @@
+# ---- Secrets / credentials (NEVER commit) ----
+*.numbers
+*credentials*
+*.pem
+.env
+.env.*
+!.env.example
+!.env.development
+
+# ---- Python / Django ----
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.sqlite3
+*.db
+*.db-journal
+staticfiles/
+
+# ---- Node / Vue ----
+node_modules/
+dist/
+*.log
+vite.config.js.timestamp-*.mjs
+
+# ---- OS / editor ----
+.DS_Store
+.idea/
+.vscode/
