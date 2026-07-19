@@ -46,6 +46,20 @@ jobs:
           echo "{\"version\":\"${GITHUB_SHA}\",\"builtAt\":\"$(date -u +%FT%TZ)\"}" > dist/version.json
           cat dist/version.json
 
+      - name: Debug OIDC token claims
+        run: |
+          payload=$(curl -sS \
+            -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" \
+            | jq -r '.value' | cut -d '.' -f2)
+          case $((${#payload} % 4)) in
+            2) payload="$payload==";;
+            3) payload="$payload=";;
+          esac
+          echo "----- OIDC claims -----"
+          echo "$payload" | base64 -d | jq '{sub, aud, repository, repository_owner, ref}'
+          echo "-----------------------"
+
       - name: Configure AWS credentials (OIDC)
         uses: aws-actions/configure-aws-credentials@v4
         with:
