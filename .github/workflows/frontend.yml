@@ -1,0 +1,83 @@
+name: Deploy frontend
+
+# Deploys the Vue app to S3 + CloudFront on every push to main that
+# touches the frontend. Uses GitHub OIDC to assume an AWS role — no
+# long-lived access keys stored in GitHub.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "frontend/**"
+      - ".github/workflows/frontend.yml"
+  workflow_dispatch: {} # allows manual runs from the Actions tab
+
+permissions:
+  id-token: write # required for OIDC
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build
+        env:
+          VITE_API_URL: ${{ vars.VITE_API_URL }}
+        run: npm run build
+
+      - name: Write version.json (for the update-detection experiment)
+        run: |
+          echo "{\"version\":\"${GITHUB_SHA}\",\"builtAt\":\"$(date -u +%FT%TZ)\"}" > dist/version.json
+          cat dist/version.json
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      # 1) Upload hashed assets with a long cache lifetime.
+      #    NOTE: no --delete — old builds stay on S3 so users still on the
+      #    previous version don't hit missing chunks (zero-downtime).
+      - name: Sync hashed assets
+        run: |
+          aws s3 sync dist/ "s3://${{ vars.S3_BUCKET }}/" \
+            --exclude "index.html" \
+            --exclude "version.json" \
+            --cache-control "public,max-age=31536000,immutable"
+
+      # 2) Upload the entry files with no-cache so new deploys go live immediately.
+      - name: Upload index.html and version.json (no-cache)
+        run: |
+          aws s3 cp dist/index.html "s3://${{ vars.S3_BUCKET }}/index.html" \
+            --cache-control "no-cache,no-store,must-revalidate" \
+            --content-type "text/html"
+          aws s3 cp dist/version.json "s3://${{ vars.S3_BUCKET }}/version.json" \
+            --cache-control "no-cache,no-store,must-revalidate" \
+            --content-type "application/json"
+
+      # 3) Invalidate the entry files at the CloudFront edge.
+      #    Skipped until CLOUDFRONT_DISTRIBUTION_ID is set (i.e. once the
+      #    distribution exists after account verification).
+      - name: Invalidate CloudFront
+        if: ${{ vars.CLOUDFRONT_DISTRIBUTION_ID != '' }}
+        run: |
+          aws cloudfront create-invalidation \
+            --distribution-id "${{ vars.CLOUDFRONT_DISTRIBUTION_ID }}" \
+            --paths "/index.html" "/version.json"
